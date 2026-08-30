@@ -1,0 +1,64 @@
+package domain
+
+import "context"
+
+// ---- LLM 端口 ----
+
+// LLMClient 大模型客户端端口。MVP 实现见 infrastructure/llm（OpenAI 兼容协议，
+// 一份客户端同时支持 Ollama / Qwen DashScope / DeepSeek）。
+type LLMClient interface {
+	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
+}
+
+// ToolCall 模型决策出的工具调用。Arguments 为 JSON 字符串，由工具自行解析。
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
+// ChatMessage LLM 协议层的消息（比领域 Message 多携带 ToolCalls，
+// 用于把"模型决策调用工具"这个事实回放进上下文）。
+type ChatMessage struct {
+	Role       Role
+	Content    string
+	ToolCallID string
+	ToolCalls  []ToolCall
+}
+
+type ChatRequest struct {
+	Model       string
+	Messages    []ChatMessage
+	Tools       []Tool
+	Temperature float64
+}
+
+type ChatResponse struct {
+	// FinishReason: "stop" | "tool_calls" | "length" | 其他模型自定义值
+	FinishReason string
+	Content      string
+	ToolCalls    []ToolCall
+}
+
+// ---- 语音端口 ----
+
+// ASR 语音识别端口。MVP 用 fake 实现保证管线可跑，
+// 接腾讯云时替换为 tencentcloud-sdk-go 的实时识别适配器。
+type ASR interface {
+	Transcribe(ctx context.Context, audio []byte) (string, error)
+}
+
+// TTS 语音合成端口。同上，MVP 用 fake 实现。
+type TTS interface {
+	Synthesize(ctx context.Context, text string) ([]byte, error)
+}
+
+// ---- 存储端口 ----
+
+// DialogueStore 会话历史存储端口。
+// MVP 用内存实现；后续接 MySQL/Redis 时替换 infrastructure 实现即可。
+type DialogueStore interface {
+	Append(userID string, msgs ...Message)
+	History(userID string) []Message
+	Reset(userID string)
+}

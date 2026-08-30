@@ -1,0 +1,13 @@
+# 编译产物
+/vocalchat-go.exe
+/server.exe
+*.exe
+/bin/
+/dist/
+
+# 本地环境变量
+.env
+
+# IDE
+.idea/
+.vscode/
