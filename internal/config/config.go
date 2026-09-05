@@ -18,6 +18,8 @@ type Config struct {
 	SystemPrompt   string  // 默认助手人设
 	ASRProvider    string  // 语音识别提供方：fake（MVP）/ tencent（待实现）
 	TTSProvider    string  // 语音合成提供方：fake（MVP）/ tencent（待实现）
+	Store          string  // 会话存储：sqlite（默认，本地持久化）/ memory
+	DBPath         string  // Store=sqlite 时的数据库文件路径
 }
 
 func Load() Config {
@@ -31,6 +33,8 @@ func Load() Config {
 		SystemPrompt:   getenv("SYSTEM_PROMPT", "你是一个乐于助人的语音助手，回答简洁、准确。需要计算或查询时优先调用工具。"),
 		ASRProvider:    getenv("ASR_PROVIDER", "fake"),
 		TTSProvider:    getenv("TTS_PROVIDER", "fake"),
+		Store:          getenv("STORE", "sqlite"),
+		DBPath:         getenv("DB_PATH", "vocalchat.db"),
 	}
 }
 

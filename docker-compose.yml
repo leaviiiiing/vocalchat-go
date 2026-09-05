@@ -1,0 +1,23 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      ADDR: ":8080"
+      # 方案 A（默认）：云端 LLM，key 从项目根目录的 .env 读
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    restart: unless-stopped
+
+  # 方案 B（可选）：本地 LLM，不需要任何 API Key。
+  # 取消下面注释，并把 app 的 LLM_BASE_URL 改成 http://ollama:11434/v1
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   volumes:
+  #     - ollama_data:/root/.ollama
+  #   # 首次启动后手动拉模型：docker compose exec ollama ollama pull qwen2.5:7b
+
+# volumes:
+#   ollama_data:

@@ -19,8 +19,24 @@ func New(chat *application.ChatService) *Server {
 }
 
 func (s *Server) Register(r *gin.Engine) {
+	r.Use(cors())
 	r.GET("/api/health", s.health)
 	r.POST("/api/chat", s.handleChat)
+}
+
+// cors 放开跨域：MVP 演示页可能从 file:// 或本地静态服务打开；
+// 接入鉴权与生产部署时应收紧（限定来源域名）。
+func cors() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Access-Control-Allow-Origin", "*")
+		c.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		c.Header("Access-Control-Allow-Headers", "Content-Type")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
 }
 
 func (s *Server) health(c *gin.Context) {

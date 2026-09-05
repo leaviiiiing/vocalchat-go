@@ -1,12 +1,10 @@
 # vocalchat-go
 
-VocalChat 的 Go 重写版（MVP）：实时语音对话助手的后端服务，支持
+实时语音对话助手的后端服务（MVP），支持
 「音频帧 → ASR 识别 → **自研 AgentLoop**（LLM 决策/工具执行/反馈）→ TTS 合成」全链路，
 文本对话走 SSE，语音管线走 WebSocket。
 
-> 参考 Java 版 [Hunger61/Intelligent-voice-chat-assistant](https://github.com/Hunger61/Intelligent-voice-chat-assistant)
-> 的 DDD 分层与 WS 协议设计。讲解文档统一放在 jianli 仓库的
-> [docs/vocalchat-go/](../../docs/vocalchat-go/技术选型说明.md)（技术选型说明 / AgentLoop 设计 / WS 协议）。
+> 讲解文档：[技术选型说明](../../docs/vocalchat-go/技术选型说明.md) / [AgentLoop 设计](../../docs/vocalchat-go/AgentLoop设计.md) / [WS 协议](../../docs/vocalchat-go/WS_PROTOCOL.md)。
 
 ## 快速开始（本地 Ollama，开箱即用）
 
@@ -28,7 +26,8 @@ $env:LLM_API_KEY  = "你的 Key"
 ```
 
 完整环境变量：`ADDR`（默认 `:8080`）、`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`、
-`LLM_TEMPERATURE`（0.7）、`AGENT_MAX_ITERATIONS`（10）、`SYSTEM_PROMPT`、`ASR_PROVIDER`/`TTS_PROVIDER`（fake）。
+`LLM_TEMPERATURE`（0.7）、`AGENT_MAX_ITERATIONS`（10）、`SYSTEM_PROMPT`、`ASR_PROVIDER`/`TTS_PROVIDER`（fake）、
+`STORE`（sqlite/memory，默认 sqlite）、`DB_PATH`（默认 `vocalchat.db`）。
 
 ## 文本对话（REST + SSE）
 
@@ -51,9 +50,18 @@ ws.send(new Uint8Array([...]));                        // Binary 帧 = 音频（
 ws.send(JSON.stringify({command:"voice.interrupt"}));  // 打断当前生成
 ```
 
+## 演示页
+
+自带的单页演示前端（纯 HTML+JS，无构建工具）：
+
+1. 启动后端：`go run ./cmd/server`
+2. 用浏览器打开 `demo/index.html`
+3. 文本框发消息看 AgentLoop 完整过程（decision → action → observation → token）；"连接语音会话"后发二进制音频帧（fake ASR）、点"打断"验证 barge-in
+
 ## 架构
 
 ```
+demo/                 # 单页演示前端（文本 SSE + 语音 WS + 打断）
 cmd/server            # 入口 + 依赖装配
 internal/
 ├── api/
@@ -67,7 +75,7 @@ internal/
     ├── llm/          # OpenAI 兼容客户端（Ollama/Qwen/DeepSeek）
     ├── tools/        # 内置工具：calculator（递归下降求值）/get_time/echo
     ├── media/        # fake ASR/TTS（腾讯云适配器 TODO）
-    └── store/        # 内存会话历史（MySQL/Redis TODO）
+    └── store/        # 会话历史：SQLite 本地持久化（默认）/ 内存（STORE=memory）
 docs/vocalchat-go/    # 讲解文档（位于 jianli 仓库 docs 下：技术选型说明 / AgentLoop 设计 / WS 协议）
 ```
 
@@ -81,11 +89,13 @@ go test ./...
 
 ## 路线图
 
+- [x] 前端演示页（demo/index.html：文本 SSE + 语音 WS 事件 + 打断）
+- [x] Dockerfile + docker-compose（本地部署文件已提供）
+- [x] 本地 SQLite 持久化（默认落盘 vocalchat.db，重启不丢历史；STORE=memory 可切回内存）
 - [ ] LLM 真·流式输出（当前为回答完成后分块推送，替换为 OpenAI stream 模式逐 token）
-- [ ] JWT 鉴权 + 用户体系（对齐 Java 版）
+- [ ] JWT 鉴权 + 用户体系
 - [ ] 腾讯云 ASR/TTS 适配器（接口已就绪，只换实现）
 - [ ] RAG 知识库（文件解析 + 向量检索，复用 domain 端口）
 - [ ] MySQL/Redis 存储（GORM + go-redis 替换内存实现）
-- [ ] Docker Compose 一键部署（Ollama + 本服务）
-- [ ] 前端（Vue3，参考 Java 版）
+- [ ] 前端完整版（Vue3，多设备接入）
 - [ ] 多智能体编排（需要时引 Eino，只改 infrastructure 层）

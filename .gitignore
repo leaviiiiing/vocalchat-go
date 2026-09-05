@@ -8,6 +8,10 @@
 # 本地环境变量
 .env
 
+# SQLite 数据库文件
+*.db
+vocalchat.db
+
 # IDE
 .idea/
 .vscode/
