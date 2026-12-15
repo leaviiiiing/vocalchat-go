@@ -10,6 +10,7 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/leaviiiiing/vocalchat-go/internal/api/http"
@@ -48,14 +49,33 @@ func main() {
 	assistant := domain.DefaultAssistant(cfg.LLMModel, cfg.SystemPrompt)
 
 	chat := application.NewChatService(assistant, dialogueStore, loop)
-	pipeline := application.NewPipeline(media.FakeASR{}, media.FakeTTS{}, chat)
+
+	// 语音合成装配：默认 fake（蜂鸣音，不依赖任何模型）；
+	// TTS_PROVIDER=sherpa 时连本地 sherpa-onnx TTS 服务（部署见 deploy/tts_server.py）
+	tts, err := media.NewTTS(cfg.TTSProvider, cfg.TTSSherpaAddr)
+	if err != nil {
+		log.Fatalf("装配 TTS 失败: %v", err)
+	}
+	pipeline := application.NewPipeline(media.FakeASR{}, tts, chat)
 
 	router := gin.Default()
 	http.New(chat).Register(router)
 	router.GET("/ws/chat", ws.NewServer(pipeline).Handle)
 
+	// 演示页由服务端一并托管（在仓库根目录启动时 demo 目录才在）：从别的设备打开
+	// http://<本机地址>:8080/ 即可使用，页面里的接口地址跟随页面来源、不写死 127.0.0.1。
+	if _, err := os.Stat("demo"); err == nil {
+		router.GET("/", func(c *gin.Context) { c.Redirect(302, "/demo/") })
+		router.Static("/demo", "./demo")
+	}
+
 	log.Printf("vocalchat-go 启动：http://127.0.0.1%s", cfg.Addr)
 	log.Printf("LLM 端点 %s 模型 %s（Agent 最大迭代 %d 轮）", cfg.LLMBaseURL, cfg.LLMModel, cfg.MaxIterations)
+	ttsDesc := cfg.TTSProvider
+	if cfg.TTSProvider == "sherpa" {
+		ttsDesc += "（" + cfg.TTSSherpaAddr + "）"
+	}
+	log.Printf("语音合成：%s（TTS_PROVIDER 可选 fake / sherpa）", ttsDesc)
 	if err := router.Run(cfg.Addr); err != nil {
 		log.Fatalf("服务退出: %v", err)
 	}

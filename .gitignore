@@ -12,6 +12,9 @@
 *.db
 vocalchat.db
 
+# Python 字节码缓存（deploy/tts_server.py）
+__pycache__/
+
 # IDE
 .idea/
 .vscode/

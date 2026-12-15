@@ -52,9 +52,16 @@ type ASR interface {
 	Transcribe(ctx context.Context, audio []byte) (string, error)
 }
 
-// TTS 语音合成端口。同上，MVP 用 fake 实现。
+// Speech 一段合成语音：16bit 小端单声道 PCM，时长 = len(PCM) / 2 / SampleRate。
+type Speech struct {
+	PCM        []byte
+	SampleRate int
+}
+
+// TTS 语音合成端口。采样率由具体模型决定（各不相同），所以随语音一起返回，
+// 经 WS 下发时告知客户端，而不是写死在协议里。
 type TTS interface {
-	Synthesize(ctx context.Context, text string) ([]byte, error)
+	Synthesize(ctx context.Context, text string) (Speech, error)
 }
 
 // ---- 存储端口 ----

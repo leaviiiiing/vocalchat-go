@@ -34,16 +34,25 @@
 
 <div class="row">
   <button id="join">连接语音会话</button>
-  <button id="audio">发送音频帧（fake ASR）</button>
   <button id="interrupt">打断</button>
   <button id="mute">静音切换</button>
+  <button id="audio">发送音频帧（fake ASR）</button>
   <span id="wsStatus">未连接</span>
 </div>
+
+<div class="row">
+  <input id="voiceText" type="text" placeholder='语音会话文字输入：不经过识别，直接触发"回答 → 逐句合成 → 播放"'>
+  <button id="say">发送（语音会话）</button>
+</div>
+<p class="ev-sys">默认的 TTS 是占位实现，会听到"嘟——"的蜂鸣音：每响一下就是一句话合成完毕，说明逐句下发在工作。
+接上本地 sherpa-onnx 后就是真人声（见 README「本地 TTS」）。发起新的输入会自动打断当前这轮。</p>
 
 <pre id="log"></pre>
 
 <script>
-const API = "http://127.0.0.1:8080";
+// 由服务端托管时（http://主机:8080/demo/）接口就在同一个来源上，别的设备打开也能连对；
+// 直接双击打开本地文件时退回到本机地址
+const API = location.protocol.startsWith("http") ? location.origin : "http://127.0.0.1:8080";
 const logEl = document.getElementById("log");
 
 function log(cls, tag, text) {
@@ -105,15 +114,73 @@ function renderChatEvent(ev) {
   }
 }
 
+// ---------- TTS 音频播放（二进制帧 → 按句拼装 → 排队播放） ----------
+// 二进制帧格式：[4 字节大端句序号][PCM 16bit 小端单声道]。
+// 同一句的帧夹在 tts.sentence.started 与 tts.sentence.ended 之间，收齐一句播一句。
+const player = {
+  ctx: null,          // AudioContext：在用户的点击里创建，绕开浏览器的自动播放限制
+  chunks: new Map(),  // 句序号 → 正在接收的采样
+  sampleRate: 16000,  // 由 tts.sentence.started 告知，不同 TTS 模型各不相同
+  live: [],           // 已排期 / 正在播放的 source，打断时统一停掉
+  nextTime: 0,        // 下一句的开始时刻（AudioContext 时钟），让句子之间首尾相接
+};
+
+function ensureAudio() {
+  if (!player.ctx) player.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (player.ctx.state === "suspended") player.ctx.resume();
+  return player.ctx;
+}
+
+function onAudioFrame(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const index = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+  const samples = new Int16Array(buffer, 4);
+  let acc = player.chunks.get(index);
+  if (!acc) { acc = []; player.chunks.set(index, acc); }
+  for (let i = 0; i < samples.length; i++) acc.push(samples[i]);
+}
+
+function playSentence(index) {
+  const samples = player.chunks.get(index);
+  player.chunks.delete(index);
+  if (!samples || !samples.length) return;
+  const ctx = ensureAudio();
+  const buffer = ctx.createBuffer(1, samples.length, player.sampleRate);
+  const channel = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+  player.nextTime = Math.max(player.nextTime, ctx.currentTime);
+  source.start(player.nextTime);
+  player.nextTime += buffer.duration;
+  player.live.push(source);
+  source.onended = () => { player.live = player.live.filter(s => s !== source); };
+}
+
+function stopAudio() {
+  for (const s of player.live) { try { s.stop(); } catch (_) { /* 尚未开始或已结束 */ } }
+  player.live = [];
+  player.chunks.clear();
+  player.nextTime = 0;
+}
+
 // ---------- 语音管线（WebSocket） ----------
 let ws = null;
 let muted = false;
 
 document.getElementById("join").addEventListener("click", () => {
+  ensureAudio(); // 借这次点击解锁音频输出
   ws = new WebSocket(`${API.replace("http", "ws")}/ws/chat?user=demo`);
+  ws.binaryType = "arraybuffer"; // 二进制帧按 ArrayBuffer 收，才能解析音频
   ws.onopen = () => { document.getElementById("wsStatus").textContent = "已连接"; log("ev-sys", "ws", "连接成功"); };
-  ws.onclose = () => { document.getElementById("wsStatus").textContent = "未连接"; log("ev-sys", "ws", "连接已断开"); };
+  ws.onclose = () => {
+    document.getElementById("wsStatus").textContent = "未连接";
+    stopAudio();
+    log("ev-sys", "ws", "连接已断开");
+  };
   ws.onmessage = e => {
+    if (typeof e.data !== "string") { onAudioFrame(e.data); return; }
     const ev = JSON.parse(e.data);
     const p = ev.payload || {};
     const text = p.data || "";
@@ -121,10 +188,21 @@ document.getElementById("join").addEventListener("click", () => {
       case "voice.session.started": log("ev-ws", "ws", `会话开始 session=${p.sessionId}`); break;
       case "asr.final":             log("ev-ws", "asr", text); break;
       case "llm.agent":             log("ev-agent", "agent", text); break;
-      case "llm.token":             log("ev-token", "token", text); break;
-      case "llm.interrupted":       log("ev-interrupted", "打断", text); break;
+      case "llm.token":
+        if (!tokenLine) { tokenLine = document.createElement("div"); tokenLine.className = "ev-token"; logEl.appendChild(tokenLine); }
+        tokenLine.textContent += text;
+        logEl.scrollTop = logEl.scrollHeight;
+        break;
+      case "llm.interrupted":       log("ev-interrupted", "打断", "生成已停止"); break;
       case "tts.started":           log("ev-ws", "tts", "开始合成语音"); break;
-      case "tts.ended":             log("ev-ws", "tts", "合成结束"); break;
+      case "tts.sentence.started":
+        player.sampleRate = p.sampleRate || 16000;
+        log("ev-ws", "tts", `第 ${p.index + 1} 句（${p.sampleRate}Hz）：${p.text}`);
+        break;
+      case "tts.sentence.ended":    playSentence(p.index); break;
+      case "tts.ended":             log("ev-ws", "tts", `合成结束，共 ${p.sentences} 句`); break;
+      case "tts.interrupted":       stopAudio(); log("ev-interrupted", "打断", "已停止播放"); break;
+      case "turn.completed":        tokenLine = null; log("ev-done", "turn", `本轮结束，共 ${p.sentences} 句`); break;
       case "voice.session.ended":   log("ev-ws", "ws", "会话结束"); break;
       case "error":                 log("ev-error", "error", JSON.stringify(p)); break;
       default:                      log("ev-ws", ev.event, text || JSON.stringify(p));
@@ -133,8 +211,9 @@ document.getElementById("join").addEventListener("click", () => {
 });
 
 function sendCmd(command, payload = {}) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) { log("ev-error", "ws", "请先连接语音会话"); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) { log("ev-error", "ws", "请先连接语音会话"); return false; }
   ws.send(JSON.stringify({ command, payload }));
+  return true;
 }
 
 document.getElementById("audio").addEventListener("click", () => {
@@ -143,7 +222,25 @@ document.getElementById("audio").addEventListener("click", () => {
   log("ev-sys", "ws", "已发送二进制音频帧");
 });
 
-document.getElementById("interrupt").addEventListener("click", () => sendCmd("voice.interrupt"));
+// 语音会话里的文字输入：不经过识别，直接触发一轮回答。新的输入会取代正在进行的这一轮。
+document.getElementById("say").addEventListener("click", speak);
+document.getElementById("voiceText").addEventListener("keydown", e => { if (e.key === "Enter") speak(); });
+function speak() {
+  const input = document.getElementById("voiceText");
+  const text = input.value.trim();
+  if (!text) return;
+  if (sendCmd("voice.text_input", { text })) {
+    log("ev-sys", "you", text);
+    input.value = "";
+    tokenLine = null;
+    stopAudio(); // 本地先停掉旧的播放，不必等服务端的打断确认
+  }
+}
+
+document.getElementById("interrupt").addEventListener("click", () => {
+  stopAudio();
+  sendCmd("voice.interrupt");
+});
 document.getElementById("mute").addEventListener("click", () => {
   muted = !muted;
   sendCmd(muted ? "voice.mute" : "voice.unmute");
