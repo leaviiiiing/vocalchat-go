@@ -29,7 +29,7 @@ func main() {
 
 	// ---- 装配（依赖注入） ----
 	llmClient := llm.NewOpenAIClient(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
-	loop := agentloop.New(llmClient, tools.Registry(), cfg.MaxIterations)
+	loop := agentloop.New(llmClient, tools.Registry(), cfg.MaxIterations, cfg.LLMTemperature)
 
 	// 存储装配：默认 SQLite 本地持久化，STORE=memory 切回内存实现
 	var dialogueStore domain.DialogueStore

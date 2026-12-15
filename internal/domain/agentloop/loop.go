@@ -38,21 +38,25 @@ type Loop struct {
 	llm           domain.LLMClient
 	tools         map[string]domain.Tool
 	maxIterations int
+	temperature   float64
 }
 
-func New(llm domain.LLMClient, toolList []domain.Tool, maxIterations int) *Loop {
+// New 创建 AgentLoop。temperature 作用于所有 LLM 调用：一次请求发出前无法预知
+// 本轮是"决策调工具"还是"输出最终回答"（模型在输出中途才决定），因此不能分轮设温。
+func New(llm domain.LLMClient, toolList []domain.Tool, maxIterations int, temperature float64) *Loop {
 	tools := make(map[string]domain.Tool, len(toolList))
 	for _, t := range toolList {
 		tools[t.Name()] = t
 	}
-	return &Loop{llm: llm, tools: tools, maxIterations: maxIterations}
+	return &Loop{llm: llm, tools: tools, maxIterations: maxIterations, temperature: temperature}
 }
 
 // Run 执行 AgentLoop，返回最终回答。
 //
 // history 为会话历史（不含 system 消息）；onEvent 用于推送每轮决策/执行/反馈，
-// 传 nil 表示不需要事件。
-func (l *Loop) Run(ctx context.Context, system string, history []domain.Message, onEvent func(Event)) (string, error) {
+// onToken 用于推送模型正文的实时增量，传 nil 表示不需要对应的事件。
+// 决策轮里夹带的前导文本（"我来帮你算算"）同样会经 onToken 推出，不回滚。
+func (l *Loop) Run(ctx context.Context, system string, history []domain.Message, onEvent func(Event), onToken func(string)) (string, error) {
 	msgs := []domain.ChatMessage{{Role: domain.RoleSystem, Content: system}}
 	for _, m := range history {
 		msgs = append(msgs, domain.ChatMessage{
@@ -67,20 +71,18 @@ func (l *Loop) Run(ctx context.Context, system string, history []domain.Message,
 	}
 
 	for i := 1; i <= l.maxIterations; i++ {
-		resp, err := l.llm.Chat(ctx, domain.ChatRequest{
+		resp, err := l.llm.ChatStream(ctx, domain.ChatRequest{
 			Messages:    msgs,
 			Tools:       toolList,
-			Temperature: 0.2, // 决策轮用低温度，减少工具参数幻觉
-		})
+			Temperature: l.temperature,
+		}, onToken)
 		if err != nil {
 			return "", fmt.Errorf("第 %d 轮 LLM 调用失败: %w", i, err)
 		}
 
-		switch resp.FinishReason {
-		case "tool_calls":
-			if len(resp.ToolCalls) == 0 {
-				return "", errors.New("finish_reason=tool_calls 但没有返回任何工具调用")
-			}
+		// 以"是否真的带了工具调用"判定轮次，而不是只看 finish_reason：
+		// 各家对工具调用轮的 finish_reason 写法不一（tool_calls / stop）。
+		if len(resp.ToolCalls) > 0 {
 			emit(onEvent, Event{Stage: StageDecision, Iteration: i, Detail: toolNames(resp.ToolCalls)})
 
 			// 决策回放进上下文（OpenAI 要求 assistant 的 tool_calls 与 tool 结果成对出现）
@@ -94,16 +96,19 @@ func (l *Loop) Run(ctx context.Context, system string, history []domain.Message,
 					ToolCallID: tc.ID,
 				})
 			}
+			continue
+		}
+		if resp.FinishReason == "tool_calls" {
+			return "", errors.New("finish_reason=tool_calls 但没有返回任何工具调用")
+		}
 
-		case "stop":
+		if resp.FinishReason == "stop" {
 			emit(onEvent, Event{Stage: StageComplete, Iteration: i, Detail: "模型输出最终回答"})
-			return resp.Content, nil
-
-		default:
+		} else {
 			// 其他 finish_reason（如 length）不阻塞，按最终回答处理
 			emit(onEvent, Event{Stage: StageComplete, Iteration: i, Detail: "finish_reason=" + resp.FinishReason})
-			return resp.Content, nil
 		}
+		return resp.Content, nil
 	}
 
 	emit(onEvent, Event{Stage: StageMaxIterations, Iteration: l.maxIterations})

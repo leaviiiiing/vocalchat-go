@@ -7,7 +7,11 @@ import "context"
 // LLMClient 大模型客户端端口。MVP 实现见 infrastructure/llm（OpenAI 兼容协议，
 // 一份客户端同时支持 Ollama / Qwen DashScope / DeepSeek）。
 type LLMClient interface {
+	// Chat 非流式对话，返回完整响应。
 	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
+	// ChatStream 流式对话：正文增量实时经 onDelta 回调（可传 nil），
+	// 返回值与 Chat 一致——Content 为完整正文，ToolCalls 为合并后的工具调用。
+	ChatStream(ctx context.Context, req ChatRequest, onDelta func(string)) (ChatResponse, error)
 }
 
 // ToolCall 模型决策出的工具调用。Arguments 为 JSON 字符串，由工具自行解析。

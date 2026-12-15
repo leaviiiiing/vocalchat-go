@@ -13,7 +13,7 @@ type Config struct {
 	LLMBaseURL     string  // OpenAI 兼容端点，Ollama 默认 http://127.0.0.1:11434/v1
 	LLMAPIKey      string  // Ollama 不校验 Key，填占位值即可
 	LLMModel       string  // 模型名，如 qwen2.5:7b / llama3.2
-	LLMTemperature float64 // 采样温度
+	LLMTemperature float64 // 采样温度，作用于全部 LLM 调用（AgentLoop 无法分轮设温）；默认 0.2，减少工具参数幻觉
 	MaxIterations  int     // AgentLoop 最大迭代轮数
 	SystemPrompt   string  // 默认助手人设
 	ASRProvider    string  // 语音识别提供方：fake（MVP）/ tencent（待实现）
@@ -28,7 +28,7 @@ func Load() Config {
 		LLMBaseURL:     getenv("LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
 		LLMAPIKey:      getenv("LLM_API_KEY", "ollama"),
 		LLMModel:       getenv("LLM_MODEL", "qwen2.5:7b"),
-		LLMTemperature: getenvFloat("LLM_TEMPERATURE", 0.7),
+		LLMTemperature: getenvFloat("LLM_TEMPERATURE", 0.2),
 		MaxIterations:  getenvInt("AGENT_MAX_ITERATIONS", 10),
 		SystemPrompt:   getenv("SYSTEM_PROMPT", "你是一个乐于助人的语音助手，回答简洁、准确。需要计算或查询时优先调用工具。"),
 		ASRProvider:    getenv("ASR_PROVIDER", "fake"),
